@@ -70,6 +70,8 @@ public:
 	                    Identifier name,
 	                    SemiAntiJoinDomainEvidence semi_anti_join_domain_evidence = SemiAntiJoinDomainEvidence());
 	optional<CardinalityValue> GetSupportedSemiAntiDomainSize() const;
+	//! Whether the column can hold NULL values; unknown counts as nullable.
+	bool CanHaveNull() const;
 
 public:
 	ColumnBinding binding;

@@ -227,6 +227,8 @@ struct LogicalJoinStats {
 	reference<JoinRelationSet> scope;
 	CardinalityValue selectivity;
 	vector<pair<ColumnBinding, ColumnBinding>> equality_keys;
+	//! Per equality key: whether the comparison never matches a NULL key.
+	vector<bool> key_rejects_null;
 	bool has_residual = false;
 };
 
@@ -1012,7 +1014,8 @@ SemiAntiJoinCardinalityEstimate CardinalityEstimator::EstimateMembership(const L
                                                                          JoinType join_type,
                                                                          vector<SemiAntiJoinDomain> &domains) {
 	auto has_residual = boundary.has_residual;
-	for (auto &key : boundary.equality_keys) {
+	for (idx_t key_idx = 0; key_idx < boundary.equality_keys.size(); key_idx++) {
+		auto &key = boundary.equality_keys[key_idx];
 		auto rhs = ProjectColumn(right, key.second);
 		if (!rhs) {
 			has_residual = true;
@@ -1038,7 +1041,8 @@ SemiAntiJoinCardinalityEstimate CardinalityEstimator::EstimateMembership(const L
 		if (!total->CanEstimateCoverage()) {
 			has_residual = true;
 		}
-		domains.push_back({total->distinct_count, *supported, key.first, key.second});
+		auto nulls_never_match = boundary.key_rejects_null[key_idx] && lhs->CanHaveNull();
+		domains.push_back({total->distinct_count, *supported, key.first, key.second, nulls_never_match});
 	}
 	auto &left_stats = state->cardinalities.at(left);
 	auto &right_stats = state->cardinalities.at(right);
@@ -1569,9 +1573,13 @@ void CardinalityEstimator::Initialize(vector<RelationStats> relations,
 				continue;
 			}
 			auto key = make_pair(left, right);
-			if (std::find(boundary.equality_keys.begin(), boundary.equality_keys.end(), key) ==
-			    boundary.equality_keys.end()) {
+			auto rejects_null = type == ExpressionType::COMPARE_EQUAL;
+			auto entry = std::find(boundary.equality_keys.begin(), boundary.equality_keys.end(), key);
+			if (entry == boundary.equality_keys.end()) {
 				boundary.equality_keys.push_back(key);
+				boundary.key_rejects_null.push_back(rejects_null);
+			} else if (rejects_null) {
+				boundary.key_rejects_null[NumericCast<idx_t>(entry - boundary.equality_keys.begin())] = true;
 			}
 		}
 		boundary.has_residual |= predicate_count < op->conditions.size();
