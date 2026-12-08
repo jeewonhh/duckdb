@@ -125,8 +125,8 @@ static vector<SemiAntiJoinDomain> ExtractSemiAntiJoinDomains(LogicalComparisonJo
 		if (!total_domain->CanEstimateCoverage()) {
 			has_residual = true;
 		}
-		domains.push_back(
-		    {total_domain->distinct_count, *rhs_current_domain, lhs_preserved->binding, rhs_column->binding});
+		domains.push_back({total_domain->distinct_count, *rhs_current_domain, lhs_preserved->binding,
+		                   rhs_column->binding, lhs_preserved->CanHaveNull()});
 	}
 	return domains;
 }

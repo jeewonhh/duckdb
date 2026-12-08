@@ -621,12 +621,14 @@ SemiAntiJoinCardinalityEstimate RelationStatisticsHelper::EstimateSemiAntiJoinCa
 	CardinalityValue strongest_fraction(1);
 	CardinalityValue strongest_total_domain(0);
 	CardinalityValue maximum_total_domain(0);
+	bool preserved_can_have_null = false;
 	column_binding_set_t preserved_bindings;
 	column_binding_set_t rhs_bindings;
 	for (auto &domain : domains) {
 		if (domain.total_domain == 0) {
 			return fallback;
 		}
+		preserved_can_have_null |= domain.preserved_can_have_null;
 		auto fraction = MinValue(CardinalityValue(1), domain.rhs_current_domain / domain.total_domain);
 		match_fraction *= fraction;
 		if (fraction < strongest_fraction) {
@@ -648,7 +650,12 @@ SemiAntiJoinCardinalityEstimate RelationStatisticsHelper::EstimateSemiAntiJoinCa
 	match_fraction = MinValue(match_fraction, CardinalityValue(1));
 	auto is_anti = join_type == JoinType::ANTI || join_type == JoinType::RIGHT_ANTI;
 	auto selectivity = is_anti ? CardinalityValue(1) - match_fraction : match_fraction;
-	return {preserved_cardinality * selectivity, true};
+	auto cardinality = preserved_cardinality * selectivity;
+	if (is_anti && preserved_can_have_null) {
+		// The domain estimate does not count NULL keys, which mostly survive an ANTI join.
+		cardinality = MaxValue(cardinality, fallback.cardinality);
+	}
+	return {cardinality, true};
 }
 
 optional<TupleDomainRestrictionEstimate>

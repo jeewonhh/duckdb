@@ -39,6 +39,7 @@ struct SemiAntiJoinDomain {
 	CardinalityValue rhs_current_domain;
 	ColumnBinding preserved_binding;
 	ColumnBinding rhs_binding;
+	bool preserved_can_have_null;
 };
 
 struct SemiAntiJoinCardinalityEstimate {

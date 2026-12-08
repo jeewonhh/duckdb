@@ -1038,7 +1038,7 @@ SemiAntiJoinCardinalityEstimate CardinalityEstimator::EstimateMembership(const L
 		if (!total->CanEstimateCoverage()) {
 			has_residual = true;
 		}
-		domains.push_back({total->distinct_count, *supported, key.first, key.second});
+		domains.push_back({total->distinct_count, *supported, key.first, key.second, lhs->CanHaveNull()});
 	}
 	auto &left_stats = state->cardinalities.at(left);
 	auto &right_stats = state->cardinalities.at(right);

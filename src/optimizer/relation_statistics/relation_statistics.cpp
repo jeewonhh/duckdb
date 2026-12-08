@@ -1,5 +1,7 @@
 #include "duckdb/optimizer/relation_statistics/relation_statistics.hpp"
 
+#include "duckdb/storage/statistics/base_statistics.hpp"
+
 namespace duckdb {
 
 DistinctCount::DistinctCount(CardinalityValue distinct_count, DistinctCountSource source)
@@ -50,6 +52,10 @@ RelationColumnStats::RelationColumnStats(ColumnBinding binding, DistinctCount to
 
 optional<CardinalityValue> RelationColumnStats::GetSupportedSemiAntiDomainSize() const {
 	return semi_anti_join_domain_evidence.GetSupportedDomainSize(current_domain.distinct_count);
+}
+
+bool RelationColumnStats::CanHaveNull() const {
+	return !base_stats || base_stats->CanHaveNull();
 }
 
 RelationStats::RelationStats() : cardinality(1), row_retention(1), stats_initialized(false) {

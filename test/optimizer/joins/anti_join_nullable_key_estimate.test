@@ -1,0 +1,77 @@
+# name: test/optimizer/joins/anti_join_nullable_key_estimate.test
+# description: ANTI join on a nullable key is not estimated as empty
+# group: [joins]
+
+# estimates depend on sampled distinct counts
+require vector_size 2048
+
+# t1: 100K rows, 90% with a NULL k. t3 covers every non-NULL k.
+
+statement ok
+CREATE TABLE t1 AS SELECT range % 600 AS a, CASE WHEN range % 10 = 0 THEN range % 2000 END AS k FROM range(100000);
+
+statement ok
+CREATE TABLE t1_not_null AS SELECT range % 600 AS a, range % 2000 AS k FROM range(100000);
+
+statement ok
+CREATE TABLE t2 AS SELECT range AS a, range % 3 AS b FROM range(600);
+
+statement ok
+CREATE TABLE t3 AS SELECT range % 3000 AS k FROM range(30000);
+
+statement ok
+ANALYZE;
+
+query I
+SELECT count(*)
+FROM t1
+LEFT JOIN t2 ON t2.a = t1.a
+LEFT JOIN (SELECT DISTINCT k FROM t3) t3 ON t3.k = t1.k
+WHERE t3.k IS NULL;
+----
+90000
+
+# The NULL keys survive the ANTI join, so it is not estimated as empty and t1 stays on the probe side.
+
+query II
+EXPLAIN SELECT t1.a, t2.b
+FROM t1
+LEFT JOIN t2 ON t2.a = t1.a
+LEFT JOIN (SELECT DISTINCT k FROM t3) t3 ON t3.k = t1.k
+WHERE t3.k IS NULL;
+----
+physical_plan	<REGEX>:.*ANTI.*~20.000 rows.*
+
+query II
+EXPLAIN SELECT t1.a, t2.b
+FROM t1
+LEFT JOIN t2 ON t2.a = t1.a
+LEFT JOIN (SELECT DISTINCT k FROM t3) t3 ON t3.k = t1.k
+WHERE t3.k IS NULL;
+----
+physical_plan	<!REGEX>:.*RIGHT.*
+
+# A key without NULL values keeps the domain estimate.
+
+query II
+EXPLAIN SELECT t1.a
+FROM t1_not_null t1
+ANTI JOIN (SELECT DISTINCT k FROM t3) t3 ON t3.k = t1.k;
+----
+physical_plan	<REGEX>:.*ANTI.*~1 row.*
+
+# NOT EXISTS reaches the same ANTI join through decorrelation.
+
+query I
+SELECT count(*)
+FROM t1
+WHERE NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT k FROM t3) t3 WHERE t3.k = t1.k);
+----
+90000
+
+query II
+EXPLAIN SELECT t1.a
+FROM t1
+WHERE NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT k FROM t3) t3 WHERE t3.k = t1.k);
+----
+physical_plan	<REGEX>:.*ANTI.*~20.000 rows.*
