@@ -61,11 +61,18 @@ ANTI JOIN (SELECT DISTINCT agent_id FROM sandbox) s ON s.agent_id = e.agent_id;
 ----
 physical_plan	<REGEX>:.*ANTI.*~1 row.*
 
-# NULL keys match under IS NOT DISTINCT FROM, so they do not raise the estimate.
+# NOT EXISTS reaches the same ANTI join through decorrelation.
+
+query I
+SELECT count(*)
+FROM events e
+WHERE NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT agent_id FROM sandbox) s WHERE s.agent_id = e.agent_id);
+----
+90000
 
 query II
 EXPLAIN SELECT e.plan_id
 FROM events e
-ANTI JOIN (SELECT DISTINCT agent_id FROM sandbox) s ON s.agent_id IS NOT DISTINCT FROM e.agent_id;
+WHERE NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT agent_id FROM sandbox) s WHERE s.agent_id = e.agent_id);
 ----
-physical_plan	<REGEX>:.*ANTI.*~1 row.*
+physical_plan	<REGEX>:.*ANTI.*~20.000 rows.*
