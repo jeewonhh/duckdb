@@ -39,7 +39,6 @@ struct SemiAntiJoinDomain {
 	CardinalityValue rhs_current_domain;
 	ColumnBinding preserved_binding;
 	ColumnBinding rhs_binding;
-	//! Whether the preserved key can be NULL.
 	bool preserved_can_have_null;
 };
 

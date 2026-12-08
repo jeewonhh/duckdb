@@ -652,7 +652,7 @@ SemiAntiJoinCardinalityEstimate RelationStatisticsHelper::EstimateSemiAntiJoinCa
 	auto selectivity = is_anti ? CardinalityValue(1) - match_fraction : match_fraction;
 	auto cardinality = preserved_cardinality * selectivity;
 	if (is_anti && preserved_can_have_null) {
-		// Rows with a NULL key rarely find a match, and their number is unknown.
+		// The domain estimate does not count NULL keys, which mostly survive an ANTI join.
 		cardinality = MaxValue(cardinality, fallback.cardinality);
 	}
 	return {cardinality, true};
