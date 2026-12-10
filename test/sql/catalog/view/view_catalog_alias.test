@@ -42,6 +42,26 @@ CREATE VIEW db1.v_cte AS WITH c AS (SELECT * FROM db1.t) SELECT * FROM c;
 statement ok
 CREATE VIEW db1.s1.v_schema AS SELECT * FROM db1.s1.t;
 
+# a reference without a schema keeps the schema it resolves to: a CTE of the same name does not take it over
+statement ok
+CREATE VIEW db1.v_cte_name AS WITH t AS (SELECT 99 AS i) SELECT * FROM db1.t;
+
+# in a non-default schema it resolves to the schema of the view
+statement ok
+CREATE VIEW db1.s1.v_schema_base AS SELECT * FROM db1.t;
+
+# and it does not resolve to a table of another catalog
+statement ok
+CREATE TABLE only_main(i INTEGER);
+
+statement ok
+CREATE TABLE db1.only_main(i INTEGER);
+
+statement error
+CREATE VIEW db1.s1.v_only_main AS SELECT * FROM db1.only_main;
+----
+Table with name only_main does not exist
+
 # a deferred-binding view is normalized as well
 statement ok
 CREATE VIEW db1.v_deferred WITH (DEFER_BINDING) AS SELECT * FROM db1.t;
@@ -91,6 +111,16 @@ SELECT * FROM db2.v_cte;
 
 query I
 SELECT * FROM db2.s1.v_schema;
+----
+84
+
+query I
+SELECT * FROM db2.v_cte_name;
+----
+42
+
+query I
+SELECT * FROM db2.s1.v_schema_base;
 ----
 84
 

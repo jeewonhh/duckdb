@@ -379,12 +379,54 @@ void Binder::BindView(ClientContext &context, const SelectStatement &stmt, const
 	result_names = query_node.names;
 }
 
+//! Gives the references to a table of the catalog that name no schema ("db1.t") the schema they resolve to. Once the
+//! catalog qualifier is dropped they would otherwise be bare names, which also match a CTE of the query or a table of
+//! another catalog
+static void QualifyCatalogTableNames(CatalogEntryRetriever &retriever, QueryNode &node,
+                                     const Identifier &catalog_name) {
+	std::function<void(QueryNode &)> visit_node;
+	std::function<void(ParsedExpression &)> visit_expression = [&](ParsedExpression &expr) {
+		if (expr.GetExpressionClass() == ExpressionClass::SUBQUERY) {
+			visit_node(*expr.Cast<SubqueryExpression>().SubqueryMutable()->node);
+		}
+		ParsedExpressionIterator::EnumerateChildren(expr, visit_expression);
+	};
+	auto visit_table_ref = [&](TableRef &ref) {
+		if (ref.type != TableReferenceType::BASE_TABLE) {
+			return;
+		}
+		auto &table_ref = ref.Cast<BaseTableRef>();
+		// "db1.t" parses as schema.name
+		auto &path = table_ref.GetQualifiedName().Path();
+		bool names_catalog_only = path.size() == 2 || (path.size() == 3 && path[1].empty());
+		if (!names_catalog_only || path[0] != catalog_name || table_ref.at_clause) {
+			return;
+		}
+		EntryLookupInfo table_lookup(CatalogType::TABLE_ENTRY,
+		                             QualifiedName(catalog_name, Identifier(), table_ref.Table()),
+		                             QueryErrorContext(table_ref.query_location));
+		auto &schema = retriever.GetEntry(table_lookup)->ParentSchema();
+		table_ref.SetQualifiedName(
+		    QualifiedName::FromCatalogSchema(catalog_name, schema.GetSchemaPath(), table_ref.Table()));
+	};
+	visit_node = [&](QueryNode &child_node) {
+		ParsedExpressionIterator::EnumerateQueryNodeChildren(
+		    child_node, [&](unique_ptr<ParsedExpression> &expr) { visit_expression(*expr); }, visit_table_ref);
+	};
+	visit_node(node);
+}
+
 void Binder::BindCreateViewInfo(Catalog &catalog, CreateViewInfo &base) {
 	LegacyCase::Normalize(catalog, base);
 	// references to the view's own catalog are resolved through the view's search path anyway - drop the qualifier so
 	// the view keeps working when the database is attached under a different alias
 	auto &view_catalog = base.GetQualifiedName().Catalog();
 	if (base.query && !view_catalog.empty()) {
+		if (base.binding_mode != CreateViewBindingMode::SKIP_BINDING) {
+			CatalogEntryRetriever retriever(context);
+			retriever.SetSearchPath(GetSearchPath(catalog, base.GetQualifiedName().SchemaPath(), true));
+			QualifyCatalogTableNames(retriever, *base.query->node, view_catalog);
+		}
 		RemotePushdownOptimizer::StripCatalogName(*base.query, view_catalog);
 	}
 	if (base.binding_mode == CreateViewBindingMode::SKIP_BINDING) {
