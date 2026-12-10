@@ -311,8 +311,10 @@ vector<Identifier> CatalogSearchPath::GetCatalogsForSchema(const Identifier &sch
 	if (DefaultSchemaGenerator::IsDefaultSchema(schema)) {
 		catalogs.push_back(Identifier::SystemCatalog());
 	} else {
+		// a catalog that requested precedence comes first, also before the temporary catalog
+		catalogs = GetDefaultSchemaPrecedenceCatalogs();
 		for (auto &path : paths) {
-			if (path.IsNested()) {
+			if (path.IsNested() || path.DefaultSchemaPrecedence()) {
 				continue;
 			}
 			if (path.GetSchema() == schema || path.GetSchema().empty()) {
@@ -341,6 +343,16 @@ vector<CatalogSearchEntry> CatalogSearchPath::GetEntriesForCatalog(const Identif
 		}
 	}
 	return entries;
+}
+
+vector<Identifier> CatalogSearchPath::GetDefaultSchemaPrecedenceCatalogs() const {
+	vector<Identifier> catalogs;
+	for (auto &path : paths) {
+		if (path.DefaultSchemaPrecedence()) {
+			catalogs.push_back(path.GetCatalog());
+		}
+	}
+	return catalogs;
 }
 
 vector<CatalogSearchEntry> CatalogSearchPath::GetImplicitSearchCatalogs() const {
