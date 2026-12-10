@@ -379,10 +379,9 @@ void Binder::BindView(ClientContext &context, const SelectStatement &stmt, const
 	result_names = query_node.names;
 }
 
-//! Gives a reference to a table of the catalog that names no schema ("db1.t") the schema it resolves to. Once the
-//! catalog qualifier is dropped it would otherwise be a bare name, which also matches a CTE of the query or a table of
-//! another catalog
-static void QualifyCatalogTableName(CatalogEntryRetriever &retriever, TableRef &ref, const Identifier &catalog_name) {
+// once the catalog qualifier is dropped the reference would otherwise be a bare name, which also matches a CTE of the
+// query or a table of another catalog
+void Binder::QualifyCatalogTableName(CatalogEntryRetriever &retriever, TableRef &ref, const Identifier &catalog_name) {
 	if (ref.type != TableReferenceType::BASE_TABLE) {
 		return;
 	}
@@ -400,10 +399,8 @@ static void QualifyCatalogTableName(CatalogEntryRetriever &retriever, TableRef &
 	table_ref.SetQualifiedName(schema.GetQualifiedName(table_ref.Table()));
 }
 
-static void QualifyCatalogTableNames(CatalogEntryRetriever &retriever, QueryNode &node, const Identifier &catalog_name);
-
-static void QualifyCatalogTableNames(CatalogEntryRetriever &retriever, ParsedExpression &expr,
-                                     const Identifier &catalog_name) {
+void Binder::QualifyCatalogTableNames(CatalogEntryRetriever &retriever, ParsedExpression &expr,
+                                      const Identifier &catalog_name) {
 	if (expr.GetExpressionClass() == ExpressionClass::SUBQUERY) {
 		QualifyCatalogTableNames(retriever, *expr.Cast<SubqueryExpression>().SubqueryMutable()->node, catalog_name);
 	}
@@ -411,8 +408,8 @@ static void QualifyCatalogTableNames(CatalogEntryRetriever &retriever, ParsedExp
 	    expr, [&](ParsedExpression &child) { QualifyCatalogTableNames(retriever, child, catalog_name); });
 }
 
-static void QualifyCatalogTableNames(CatalogEntryRetriever &retriever, QueryNode &node,
-                                     const Identifier &catalog_name) {
+void Binder::QualifyCatalogTableNames(CatalogEntryRetriever &retriever, QueryNode &node,
+                                      const Identifier &catalog_name) {
 	ParsedExpressionIterator::EnumerateQueryNodeChildren(
 	    node, [&](unique_ptr<ParsedExpression> &child) { QualifyCatalogTableNames(retriever, *child, catalog_name); },
 	    [&](TableRef &ref) { QualifyCatalogTableName(retriever, ref, catalog_name); });
