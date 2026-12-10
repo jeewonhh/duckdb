@@ -406,8 +406,7 @@ static void QualifyCatalogTableNames(CatalogEntryRetriever &retriever, QueryNode
 		                             QualifiedName(catalog_name, Identifier(), table_ref.Table()),
 		                             QueryErrorContext(table_ref.query_location));
 		auto &schema = retriever.GetEntry(table_lookup)->ParentSchema();
-		table_ref.SetQualifiedName(
-		    QualifiedName::FromCatalogSchema(catalog_name, schema.GetSchemaPath(), table_ref.Table()));
+		table_ref.SetQualifiedName(schema.GetQualifiedName(table_ref.Table()));
 	};
 	visit_node = [&](QueryNode &child_node) {
 		ParsedExpressionIterator::EnumerateQueryNodeChildren(
