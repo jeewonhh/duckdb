@@ -89,6 +89,13 @@ void Binder::BindSchemaOrCatalog(CatalogEntryRetriever &retriever, Identifier &c
 	// we have a database with this name
 	// check if there is a schema
 	auto &search_path = retriever.GetSearchPath();
+	for (auto &own_catalog_name : search_path.GetDefaultSchemaPrecedenceCatalogs()) {
+		// a stored query names its own catalog only through its schemas - the schema wins
+		auto own_catalog = Catalog::GetCatalogEntry(retriever, own_catalog_name);
+		if (own_catalog && own_catalog->CheckAmbiguousCatalogOrSchema(context, schema)) {
+			return;
+		}
+	}
 	auto catalog_names = search_path.GetCatalogsForSchema(schema);
 	if (catalog_names.empty()) {
 		// with no default database there is no schema for the name to be ambiguous with

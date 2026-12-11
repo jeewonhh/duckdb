@@ -103,7 +103,7 @@ public:
 	DUCKDB_API vector<CatalogSearchEntry> GetEntriesForCatalog(const Identifier &catalog) const;
 	DUCKDB_API vector<Identifier> GetCatalogsForSchema(const Identifier &schema) const;
 
-	//! The catalogs whose default schema takes precedence, i.e. the catalog of a view while its query is bound
+	//! The catalogs whose default schema takes precedence, i.e. the own catalog of a stored query while it is bound
 	DUCKDB_API vector<Identifier> GetDefaultSchemaPrecedenceCatalogs() const;
 	DUCKDB_API vector<CatalogSearchEntry> GetImplicitSearchCatalogs() const;
 

@@ -1,0 +1,85 @@
+# name: test/sql/catalog/view/view_catalog_alias_schema.test
+# description: Test views that reference their own catalog when it has a schema of the same name
+# group: [view]
+
+statement ok
+ATTACH '{TEST_DIR}/view_catalog_alias_schema.db' AS db1;
+
+statement ok
+CREATE SCHEMA db1.db1;
+
+statement ok
+CREATE TABLE db1.main.t AS SELECT 42 AS i;
+
+statement ok
+CREATE TABLE db1.db1.t AS SELECT 84 AS i;
+
+# the full name of a table in the schema
+statement ok
+CREATE VIEW db1.v_full AS SELECT * FROM db1.db1.t;
+
+# a reference without a schema that resolves to the schema
+statement ok
+CREATE VIEW db1.db1.v_base AS SELECT * FROM db1.t;
+
+# both are stored as schema.table
+query II
+SELECT view_name, trim(sql, chr(10)) FROM duckdb_views() WHERE database_name='db1' ORDER BY view_name;
+----
+v_base	CREATE VIEW db1.v_base AS SELECT * FROM db1.t;
+v_full	CREATE VIEW v_full AS SELECT * FROM db1.t;
+
+query I
+SELECT * FROM db1.v_full;
+----
+84
+
+query I
+SELECT * FROM db1.db1.v_base;
+----
+84
+
+# outside of a view the name is ambiguous
+statement ok
+USE db1;
+
+statement error
+SELECT * FROM db1.t;
+----
+Ambiguous reference to catalog or schema
+
+statement ok
+USE memory;
+
+statement ok
+DETACH db1;
+
+statement ok
+ATTACH '{TEST_DIR}/view_catalog_alias_schema.db' AS db2;
+
+query I
+SELECT * FROM db2.v_full;
+----
+84
+
+query I
+SELECT * FROM db2.db1.v_base;
+----
+84
+
+# another database takes over the old alias: the views still read the schema of their own catalog
+statement ok
+ATTACH ':memory:' AS db1;
+
+statement ok
+CREATE TABLE db1.t AS SELECT 7 AS i;
+
+query I
+SELECT * FROM db2.v_full;
+----
+84
+
+query I
+SELECT * FROM db2.db1.v_base;
+----
+84
