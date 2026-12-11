@@ -1,0 +1,66 @@
+# name: test/sql/catalog/view/temp_view_search_path.test
+# description: Test that a temporary view reads the same tables when it is read through another view
+# group: [view]
+
+statement ok
+CREATE TABLE t AS SELECT 'persistent' AS src;
+
+statement ok
+CREATE TEMP TABLE t AS SELECT 'temp' AS src;
+
+statement ok
+CREATE TEMP VIEW tv AS SELECT * FROM temp.t;
+
+statement ok
+CREATE TEMP VIEW tv_schema AS SELECT * FROM main.t;
+
+statement ok
+CREATE TEMP VIEW tv_cte AS WITH t AS (SELECT 'cte' AS src) SELECT * FROM temp.t;
+
+query I
+SELECT * FROM tv;
+----
+temp
+
+query I
+SELECT * FROM tv_schema;
+----
+temp
+
+query I
+SELECT * FROM tv_cte;
+----
+temp
+
+# a view of the database that reads them does not make them read its own table
+statement ok
+CREATE VIEW v AS SELECT * FROM tv;
+
+statement ok
+CREATE VIEW v_schema AS SELECT * FROM tv_schema;
+
+statement ok
+CREATE VIEW v_cte AS SELECT * FROM tv_cte;
+
+query I
+SELECT * FROM v;
+----
+temp
+
+query I
+SELECT * FROM v_schema;
+----
+temp
+
+query I
+SELECT * FROM v_cte;
+----
+temp
+
+# the temporary catalog is not dropped from the stored query
+query II
+SELECT view_name, trim(sql, chr(10)) FROM duckdb_views() WHERE view_name LIKE 'tv%' ORDER BY view_name;
+----
+tv	CREATE TEMP VIEW tv AS SELECT * FROM "temp".t;
+tv_cte	CREATE TEMP VIEW tv_cte AS WITH t AS (SELECT 'cte' AS src) SELECT * FROM "temp".t;
+tv_schema	CREATE TEMP VIEW tv_schema AS SELECT * FROM main.t;

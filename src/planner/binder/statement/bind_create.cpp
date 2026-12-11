@@ -425,9 +425,9 @@ void Binder::QualifyCatalogTableNames(CatalogEntryRetriever &retriever, QueryNod
 void Binder::BindCreateViewInfo(Catalog &catalog, CreateViewInfo &base) {
 	LegacyCase::Normalize(catalog, base);
 	// references to the view's own catalog are resolved through the view's search path anyway - drop the qualifier so
-	// the view keeps working when the database is attached under a different alias
+	// the view keeps working when the database is attached under a different alias, which the temp catalog never is
 	auto &view_catalog = base.GetQualifiedName().Catalog();
-	if (base.query && !view_catalog.empty()) {
+	if (base.query && !view_catalog.empty() && !catalog.IsTemporaryCatalog()) {
 		if (base.binding_mode != CreateViewBindingMode::SKIP_BINDING) {
 			CatalogEntryRetriever retriever(context);
 			retriever.SetSearchPath(GetSearchPath(catalog, base.GetQualifiedName().SchemaPath(), true));
