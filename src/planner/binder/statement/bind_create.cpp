@@ -90,7 +90,10 @@ void Binder::BindSchemaOrCatalog(CatalogEntryRetriever &retriever, Identifier &c
 	// check if there is a schema
 	auto &search_path = retriever.GetSearchPath();
 	for (auto &own_catalog_name : search_path.GetDefaultSchemaPrecedenceCatalogs()) {
-		// a stored query names its own catalog only through its schemas - the schema wins
+		if (own_catalog_name != schema) {
+			continue;
+		}
+		// the name of its own catalog is stripped from a stored query - a qualifier that equals it is a schema
 		auto own_catalog = Catalog::GetCatalogEntry(retriever, own_catalog_name);
 		if (own_catalog && own_catalog->CheckAmbiguousCatalogOrSchema(context, schema)) {
 			return;
