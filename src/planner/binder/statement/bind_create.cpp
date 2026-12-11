@@ -22,7 +22,9 @@
 #include "duckdb/parser/expression/columnref_expression.hpp"
 #include "duckdb/parser/expression/constant_expression.hpp"
 #include "duckdb/parser/expression/function_expression.hpp"
+#include "duckdb/parser/expression/cast_expression.hpp"
 #include "duckdb/parser/expression/subquery_expression.hpp"
+#include "duckdb/parser/expression/window_expression.hpp"
 #include "duckdb/parser/parsed_data/create_index_info.hpp"
 #include "duckdb/parser/parsed_data/create_macro_info.hpp"
 #include "duckdb/parser/parsed_data/create_trigger_info.hpp"
@@ -128,7 +130,7 @@ void Binder::BindSchemaOrCatalog(ClientContext &context, Identifier &catalog, Id
 }
 
 void Binder::BindSchemaOrCatalog(Identifier &catalog, Identifier &schema) {
-	BindSchemaOrCatalog(context, catalog, schema);
+	BindSchemaOrCatalog(entry_retriever, catalog, schema);
 }
 
 void Binder::BindSchemaOrCatalog(CatalogEntryRetriever &retriever, QualifiedName &qualified_name) {
@@ -150,7 +152,7 @@ void Binder::BindSchemaOrCatalog(ClientContext &context, QualifiedName &qualifie
 }
 
 void Binder::BindSchemaOrCatalog(QualifiedName &qualified_name) {
-	BindSchemaOrCatalog(context, qualified_name);
+	BindSchemaOrCatalog(entry_retriever, qualified_name);
 }
 
 Identifier Binder::BindCatalog(const Identifier &catalog) {
@@ -390,23 +392,48 @@ void Binder::BindView(ClientContext &context, const SelectStatement &stmt, const
 }
 
 // once the catalog qualifier is dropped the reference would otherwise be a bare name, which also matches a CTE of the
-// query or a table of another catalog
-void Binder::QualifyCatalogTableName(CatalogEntryRetriever &retriever, TableRef &ref, const Identifier &catalog_name) {
-	if (ref.type != TableReferenceType::BASE_TABLE) {
-		return;
-	}
-	auto &table_ref = ref.Cast<BaseTableRef>();
+// query or an entry of another catalog
+static void QualifyCatalogEntryName(CatalogEntryRetriever &retriever, CatalogType type, QualifiedName &name,
+                                    const Identifier &catalog_name, QueryErrorContext error_context) {
 	// "db1.t" parses as schema.name
-	auto &name = table_ref.GetQualifiedName();
 	bool names_catalog_only = name.Catalog().empty() ? name.Schema() == catalog_name
 	                                                 : name.Catalog() == catalog_name && name.Schema().empty();
-	if (!names_catalog_only || table_ref.at_clause) {
+	if (!names_catalog_only) {
 		return;
 	}
-	EntryLookupInfo table_lookup(CatalogType::TABLE_ENTRY, QualifiedName(catalog_name, Identifier(), table_ref.Table()),
-	                             QueryErrorContext(table_ref.query_location));
-	auto &schema = retriever.GetEntry(table_lookup)->ParentSchema();
-	table_ref.SetQualifiedName(schema.GetQualifiedName(table_ref.Table()));
+	EntryLookupInfo lookup(type, QualifiedName(catalog_name, Identifier(), name.Name()), error_context);
+	auto &entry = *retriever.GetEntry(lookup);
+	// a built-in type is an entry of every schema
+	if (!entry.internal) {
+		name = entry.ParentSchema().GetQualifiedName(name.Name());
+	}
+}
+
+void Binder::QualifyCatalogTableName(CatalogEntryRetriever &retriever, TableRef &ref, const Identifier &catalog_name) {
+	switch (ref.type) {
+	case TableReferenceType::BASE_TABLE: {
+		auto &table_ref = ref.Cast<BaseTableRef>();
+		if (table_ref.at_clause) {
+			break;
+		}
+		auto name = table_ref.GetQualifiedName();
+		QualifyCatalogEntryName(retriever, CatalogType::TABLE_ENTRY, name, catalog_name,
+		                        QueryErrorContext(table_ref.query_location));
+		table_ref.SetQualifiedName(std::move(name));
+		break;
+	}
+	case TableReferenceType::TABLE_FUNCTION: {
+		auto &function = ref.Cast<TableFunctionRef>().function;
+		if (function && function->GetExpressionClass() == ExpressionClass::FUNCTION) {
+			QualifyCatalogEntryName(retriever, CatalogType::TABLE_FUNCTION_ENTRY,
+			                        function->Cast<FunctionExpression>().GetQualifiedNameMutable(), catalog_name,
+			                        QueryErrorContext(function->GetQueryLocation()));
+		}
+		break;
+	}
+	default:
+		break;
+	}
 }
 
 void Binder::QualifyCatalogTableNames(CatalogEntryRetriever &retriever, ParsedExpression &expr,
@@ -425,6 +452,49 @@ void Binder::QualifyCatalogTableNames(CatalogEntryRetriever &retriever, QueryNod
 	    [&](TableRef &ref) { QualifyCatalogTableName(retriever, ref, catalog_name); });
 }
 
+void Binder::QualifyCatalogFunctionNames(CatalogEntryRetriever &retriever, ParsedExpression &expr,
+                                         const Identifier &catalog_name) {
+	QueryErrorContext error_context(expr.GetQueryLocation());
+	switch (expr.GetExpressionClass()) {
+	case ExpressionClass::SUBQUERY:
+		QualifyCatalogFunctionNames(retriever, *expr.Cast<SubqueryExpression>().SubqueryMutable()->node,
+		                            catalog_name);
+		break;
+	case ExpressionClass::FUNCTION: {
+		auto &function = expr.Cast<FunctionExpression>();
+		// unnest is not an entry of a catalog
+		if (!ExpressionBinder::IsUnnestFunction(function.FunctionName())) {
+			QualifyCatalogEntryName(retriever, CatalogType::SCALAR_FUNCTION_ENTRY, function.GetQualifiedNameMutable(),
+			                        catalog_name, error_context);
+		}
+		break;
+	}
+	case ExpressionClass::WINDOW:
+		QualifyCatalogEntryName(retriever, CatalogType::AGGREGATE_FUNCTION_ENTRY,
+		                        expr.Cast<WindowExpression>().GetQualifiedNameMutable(), catalog_name, error_context);
+		break;
+	case ExpressionClass::CAST:
+		// the target type is not a child of the cast
+		QualifyCatalogFunctionNames(retriever, expr.Cast<CastExpression>().TargetTypeMutable(), catalog_name);
+		break;
+	case ExpressionClass::TYPE:
+		QualifyCatalogEntryName(retriever, CatalogType::TYPE_ENTRY,
+		                        expr.Cast<TypeExpression>().GetQualifiedNameMutable(), catalog_name, error_context);
+		break;
+	default:
+		break;
+	}
+	ParsedExpressionIterator::EnumerateChildren(
+	    expr, [&](ParsedExpression &child) { QualifyCatalogFunctionNames(retriever, child, catalog_name); });
+}
+
+void Binder::QualifyCatalogFunctionNames(CatalogEntryRetriever &retriever, QueryNode &node,
+                                         const Identifier &catalog_name) {
+	ParsedExpressionIterator::EnumerateQueryNodeChildren(node, [&](unique_ptr<ParsedExpression> &child) {
+		QualifyCatalogFunctionNames(retriever, *child, catalog_name);
+	});
+}
+
 void Binder::BindCreateViewInfo(Catalog &catalog, CreateViewInfo &base) {
 	LegacyCase::Normalize(catalog, base);
 	// references to the view's own catalog are resolved through the view's search path anyway - drop the qualifier so
@@ -435,6 +505,8 @@ void Binder::BindCreateViewInfo(Catalog &catalog, CreateViewInfo &base) {
 			CatalogEntryRetriever retriever(context);
 			retriever.SetSearchPath(GetSearchPath(catalog, base.GetQualifiedName().SchemaPath(), true));
 			QualifyCatalogTableNames(retriever, *base.query->node, view_catalog);
+			// a table function is visited as an expression as well: its name has a schema by now
+			QualifyCatalogFunctionNames(retriever, *base.query->node, view_catalog);
 		}
 		RemotePushdownOptimizer::StripCatalogName(*base.query, view_catalog);
 	}

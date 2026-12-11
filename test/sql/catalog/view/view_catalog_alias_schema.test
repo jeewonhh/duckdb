@@ -22,12 +22,34 @@ CREATE VIEW db1.v_full AS SELECT * FROM db1.db1.t;
 statement ok
 CREATE VIEW db1.db1.v_base AS SELECT * FROM db1.t;
 
-# both are stored as schema.table
+# a function and a table function in the schema
+statement ok
+CREATE MACRO db1.main.f() AS 42;
+
+statement ok
+CREATE MACRO db1.db1.f() AS 84;
+
+statement ok
+CREATE MACRO db1.main.tf() AS TABLE SELECT 42 AS i;
+
+statement ok
+CREATE MACRO db1.db1.tf() AS TABLE SELECT 84 AS i;
+
+statement ok
+CREATE VIEW db1.v_function AS SELECT db1.db1.f() AS i, tf.i AS j FROM db1.db1.tf() tf;
+
+# all are stored with the schema as the only qualifier
 query II
 SELECT view_name, trim(sql, chr(10)) FROM duckdb_views() WHERE database_name='db1' ORDER BY view_name;
 ----
 v_base	CREATE VIEW db1.v_base AS SELECT * FROM db1.t;
 v_full	CREATE VIEW v_full AS SELECT * FROM db1.t;
+v_function	CREATE VIEW v_function AS SELECT db1.f() AS i, tf.i AS j FROM db1.tf() AS tf;
+
+query II
+SELECT * FROM db1.v_function;
+----
+84	84
 
 query I
 SELECT * FROM db1.v_full;
@@ -66,6 +88,11 @@ query I
 SELECT * FROM db2.db1.v_base;
 ----
 84
+
+query II
+SELECT * FROM db2.v_function;
+----
+84	84
 
 # another database takes over the old alias: the name is ambiguous again
 statement ok
