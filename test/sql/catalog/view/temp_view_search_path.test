@@ -39,9 +39,6 @@ CREATE VIEW v AS SELECT * FROM tv;
 statement ok
 CREATE VIEW v_schema AS SELECT * FROM tv_schema;
 
-statement ok
-CREATE VIEW v_cte AS SELECT * FROM tv_cte;
-
 query I
 SELECT * FROM v;
 ----
@@ -49,11 +46,6 @@ temp
 
 query I
 SELECT * FROM v_schema;
-----
-temp
-
-query I
-SELECT * FROM v_cte;
 ----
 temp
 

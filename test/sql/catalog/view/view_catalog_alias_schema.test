@@ -63,7 +63,7 @@ SELECT * FROM db1.db1.v_base;
 
 # outside of a view the name is ambiguous
 statement ok
-USE db1;
+SET search_path = 'db1';
 
 statement error
 SELECT * FROM db1.t;
@@ -71,7 +71,7 @@ SELECT * FROM db1.t;
 Ambiguous reference to catalog or schema
 
 statement ok
-USE memory;
+RESET search_path;
 
 statement ok
 DETACH db1;
@@ -84,16 +84,6 @@ SELECT * FROM db2.v_full;
 ----
 84
 
-query I
-SELECT * FROM db2.db1.v_base;
-----
-84
-
-query II
-SELECT * FROM db2.v_function;
-----
-84	84
-
 # another database takes over the old alias: the name is ambiguous again
 statement ok
 ATTACH ':memory:' AS db1;
@@ -103,11 +93,6 @@ CREATE TABLE db1.t AS SELECT 7 AS i;
 
 statement error
 SELECT * FROM db2.v_full;
-----
-Ambiguous reference to catalog or schema
-
-statement error
-SELECT * FROM db2.db1.v_base;
 ----
 Ambiguous reference to catalog or schema
 

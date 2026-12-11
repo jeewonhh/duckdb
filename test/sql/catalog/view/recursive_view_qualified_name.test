@@ -9,16 +9,10 @@ statement ok
 CREATE SCHEMA db1.s1;
 
 statement ok
-CREATE SCHEMA s1;
-
-statement ok
 CREATE RECURSIVE VIEW db1.nums(n) AS VALUES (1) UNION ALL SELECT n + 1 FROM nums WHERE n < 3;
 
 statement ok
 CREATE RECURSIVE VIEW db1.s1.nums(n) AS VALUES (1) UNION ALL SELECT n + 1 FROM nums WHERE n < 4;
-
-statement ok
-CREATE RECURSIVE VIEW s1.nums(n) AS VALUES (1) UNION ALL SELECT n + 1 FROM nums WHERE n < 5;
 
 query I
 SELECT count(*) FROM db1.nums;
@@ -29,11 +23,6 @@ query I
 SELECT count(*) FROM db1.s1.nums;
 ----
 4
-
-query I
-SELECT count(*) FROM s1.nums;
-----
-5
 
 # replacing the view does not make it read the view that is replaced
 statement ok

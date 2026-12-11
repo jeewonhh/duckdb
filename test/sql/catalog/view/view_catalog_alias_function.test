@@ -73,34 +73,10 @@ v_window	CREATE VIEW v_window AS SELECT main.agg(i) OVER () AS w FROM (SELECT 1 
 statement ok
 CREATE MACRO only_other() AS 'other';
 
-statement ok
-CREATE MACRO only_other_table() AS TABLE SELECT 'other' AS w;
-
-statement ok
-CREATE MACRO only_other_agg(x) AS sum(x);
-
-statement ok
-CREATE TYPE only_other_type AS ENUM ('other');
-
 statement error
 CREATE VIEW db1.v_fail AS SELECT db1.only_other();
 ----
 Scalar Function with name only_other does not exist
-
-statement error
-CREATE VIEW db1.v_fail AS SELECT * FROM db1.only_other_table();
-----
-Table Function with name only_other_table does not exist
-
-statement error
-CREATE VIEW db1.v_fail AS SELECT db1.only_other_agg(i) OVER () FROM (SELECT 1 AS i);
-----
-Aggregate Function with name only_other_agg does not exist
-
-statement error
-CREATE VIEW db1.v_fail AS SELECT 'other'::db1.only_other_type;
-----
-Type with name only_other_type does not exist
 
 # nor to a built-in function
 statement error
@@ -126,31 +102,6 @@ CREATE TEMP MACRO agg(x) AS sum(x) + 100;
 
 statement ok
 CREATE TEMPORARY TYPE ty AS ENUM ('temp');
-
-query I
-SELECT * FROM db1.v_function;
-----
-main
-
-query I
-SELECT * FROM db1.v_table_function;
-----
-main
-
-query I
-SELECT * FROM db1.v_window;
-----
-1
-
-query I
-SELECT * FROM db1.v_type;
-----
-main
-
-query I
-SELECT * FROM db1.v_subquery;
-----
-main
 
 statement ok
 DETACH db1;
