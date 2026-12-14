@@ -1,0 +1,180 @@
+# name: test/sql/trigger/trigger_catalog_alias_schema.test
+# description: Test trigger bodies that refer to schemas of their catalog, nested ones and one with the name of the database
+# group: [trigger]
+
+statement ok
+ATTACH '{TEST_DIR}/trigger_catalog_alias_schema.db' AS db1 (STORAGE_VERSION 'v2.0.0');
+
+statement ok
+CREATE SCHEMA db1.db1;
+
+statement ok
+CREATE SCHEMA db1.s1;
+
+statement ok
+CREATE SCHEMA db1.s1.s2;
+
+statement ok
+CREATE TABLE db1.main.log(name VARCHAR);
+
+statement ok
+CREATE TABLE db1.db1.log(name VARCHAR);
+
+statement ok
+CREATE TABLE db1.s1.log(name VARCHAR);
+
+statement ok
+CREATE TABLE db1.s1.s2.log(name VARCHAR);
+
+foreach name same_insert same_update same_delete same_read
+
+statement ok
+CREATE TABLE db1.main.t_{name}(i INTEGER);
+
+endloop
+
+statement ok
+CREATE TABLE db1.db1.t_same_unqualified(i INTEGER);
+
+statement ok
+CREATE TABLE db1.s1.t_schema(i INTEGER);
+
+foreach name nested_full nested_catalog nested_path
+
+statement ok
+CREATE TABLE db1.s1.s2.t_{name}(i INTEGER);
+
+endloop
+
+# a schema with the name of the database
+statement ok
+CREATE TRIGGER trg_same_insert AFTER INSERT ON db1.t_same_insert INSERT INTO db1.db1.log VALUES ('same_insert');
+
+statement ok
+CREATE TRIGGER trg_same_update AFTER INSERT ON db1.t_same_update UPDATE db1.db1.log SET name = 'same_update';
+
+statement ok
+CREATE TRIGGER trg_same_delete AFTER INSERT ON db1.t_same_delete DELETE FROM db1.db1.log;
+
+statement ok
+CREATE TRIGGER trg_same_read AFTER INSERT ON db1.t_same_read INSERT INTO db1.main.log SELECT name FROM db1.db1.log;
+
+statement ok
+CREATE TRIGGER trg_same_unqualified AFTER INSERT ON db1.db1.t_same_unqualified INSERT INTO log VALUES ('same_unqualified');
+
+# a reference that names the catalog and no schema is looked up in the schema of the table, like an unqualified one
+statement ok
+CREATE TRIGGER trg_schema AFTER INSERT ON db1.s1.t_schema INSERT INTO db1.log VALUES ('schema');
+
+# a nested schema, also when the body names it without the catalog
+statement ok
+CREATE TRIGGER trg_nested_full AFTER INSERT ON db1.s1.s2.t_nested_full INSERT INTO db1.s1.s2.log VALUES ('nested_full');
+
+statement ok
+CREATE TRIGGER trg_nested_catalog AFTER INSERT ON db1.s1.s2.t_nested_catalog INSERT INTO db1.log VALUES ('nested_catalog');
+
+statement ok
+CREATE TRIGGER trg_nested_path AFTER INSERT ON db1.s1.s2.t_nested_path INSERT INTO s1.s2.log VALUES ('nested_path');
+
+query I
+SELECT sql FROM duckdb_triggers() WHERE database_name = 'db1' ORDER BY trigger_name;
+----
+CREATE TRIGGER trg_nested_catalog AFTER INSERT ON s1.s2.t_nested_catalog FOR EACH STATEMENT INSERT INTO s1.s2.log (VALUES ('nested_catalog'));
+CREATE TRIGGER trg_nested_full AFTER INSERT ON s1.s2.t_nested_full FOR EACH STATEMENT INSERT INTO s1.s2.log (VALUES ('nested_full'));
+CREATE TRIGGER trg_nested_path AFTER INSERT ON s1.s2.t_nested_path FOR EACH STATEMENT INSERT INTO s1.s2.log (VALUES ('nested_path'));
+CREATE TRIGGER trg_same_delete AFTER INSERT ON t_same_delete FOR EACH STATEMENT DELETE FROM db1.log;
+CREATE TRIGGER trg_same_insert AFTER INSERT ON t_same_insert FOR EACH STATEMENT INSERT INTO db1.log (VALUES ('same_insert'));
+CREATE TRIGGER trg_same_read AFTER INSERT ON t_same_read FOR EACH STATEMENT INSERT INTO main.log SELECT "name" FROM db1.log;
+CREATE TRIGGER trg_same_unqualified AFTER INSERT ON db1.t_same_unqualified FOR EACH STATEMENT INSERT INTO db1.log (VALUES ('same_unqualified'));
+CREATE TRIGGER trg_same_update AFTER INSERT ON t_same_update FOR EACH STATEMENT UPDATE db1.log SET "name" = 'same_update';
+CREATE TRIGGER trg_schema AFTER INSERT ON s1.t_schema FOR EACH STATEMENT INSERT INTO s1.log (VALUES ('schema'));
+
+statement ok
+DETACH db1;
+
+statement ok
+ATTACH '{TEST_DIR}/trigger_catalog_alias_schema.db' AS db2;
+
+# other databases take over the old alias and the name of a schema, with tables of the same names
+statement ok
+ATTACH ':memory:' AS db1;
+
+statement ok
+CREATE TABLE db1.log(name VARCHAR);
+
+statement ok
+ATTACH ':memory:' AS s1;
+
+statement ok
+CREATE TABLE s1.log(name VARCHAR);
+
+statement ok
+CREATE SCHEMA s1.s2;
+
+statement ok
+CREATE TABLE s1.s2.log(name VARCHAR);
+
+statement ok
+INSERT INTO db2.t_same_insert VALUES (1);
+
+statement ok
+INSERT INTO db2.db1.t_same_unqualified VALUES (1);
+
+query I
+SELECT name FROM db2.db1.log ORDER BY name;
+----
+same_insert
+same_unqualified
+
+statement ok
+INSERT INTO db2.t_same_read VALUES (1);
+
+query I
+SELECT name FROM db2.main.log ORDER BY name;
+----
+same_insert
+same_unqualified
+
+statement ok
+INSERT INTO db2.t_same_update VALUES (1);
+
+query I
+SELECT DISTINCT name FROM db2.db1.log;
+----
+same_update
+
+statement ok
+INSERT INTO db2.t_same_delete VALUES (1);
+
+query II
+SELECT (SELECT count(*) FROM db2.db1.log), (SELECT count(*) FROM db2.main.log);
+----
+0	2
+
+statement ok
+INSERT INTO db2.s1.t_schema VALUES (1);
+
+query I
+SELECT name FROM db2.s1.log;
+----
+schema
+
+foreach name nested_full nested_catalog nested_path
+
+statement ok
+INSERT INTO db2.s1.s2.t_{name} VALUES (1);
+
+endloop
+
+query I
+SELECT name FROM db2.s1.s2.log ORDER BY name;
+----
+nested_catalog
+nested_full
+nested_path
+
+# none of them wrote to the other databases
+query III
+SELECT (SELECT count(*) FROM db1.log), (SELECT count(*) FROM s1.log), (SELECT count(*) FROM s1.s2.log);
+----
+0	0	0

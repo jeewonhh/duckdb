@@ -1,0 +1,141 @@
+# name: test/sql/trigger/trigger_catalog_alias_shadow.test
+# description: Test that a trigger body keeps referring to the entries of its own catalog
+# group: [trigger]
+
+statement ok
+ATTACH ':memory:' AS db1;
+
+statement ok
+USE db1;
+
+statement ok
+CREATE TABLE log(name VARCHAR);
+
+statement ok
+CREATE TABLE src AS SELECT 'table' AS name;
+
+statement ok
+CREATE MACRO f() AS 'macro';
+
+statement ok
+CREATE MACRO tf() AS TABLE SELECT 'table macro' AS name;
+
+statement ok
+CREATE TYPE ty AS ENUM ('type');
+
+foreach name unqualified schema catalog function body_cte transition
+
+statement ok
+CREATE TABLE t_{name}(i INTEGER);
+
+endloop
+
+statement ok
+CREATE TRIGGER trg_unqualified AFTER INSERT ON t_unqualified INSERT INTO log SELECT name FROM src;
+
+statement ok
+CREATE TRIGGER trg_schema AFTER INSERT ON t_schema INSERT INTO main.log SELECT name FROM main.src;
+
+statement ok
+CREATE TRIGGER trg_catalog AFTER INSERT ON t_catalog INSERT INTO db1.log SELECT name FROM db1.src;
+
+statement ok
+CREATE TRIGGER trg_function AFTER INSERT ON t_function INSERT INTO log SELECT f() UNION ALL SELECT name FROM db1.tf() UNION ALL SELECT 'type'::ty;
+
+# a CTE of the body and a transition table keep their names, and do not take over a table that is named with its catalog
+statement ok
+CREATE TRIGGER trg_body_cte AFTER INSERT ON t_body_cte INSERT INTO log WITH src AS (SELECT 'cte' AS name) SELECT name FROM src UNION ALL SELECT name FROM db1.src;
+
+statement ok
+CREATE TRIGGER trg_transition AFTER INSERT ON t_transition REFERENCING NEW TABLE AS src INSERT INTO log SELECT 'transition' FROM src UNION ALL SELECT name FROM db1.src;
+
+# every reference to an entry of the catalog is stored with its schema
+query I
+SELECT sql FROM duckdb_triggers() ORDER BY trigger_name;
+----
+CREATE TRIGGER trg_body_cte AFTER INSERT ON t_body_cte FOR EACH STATEMENT INSERT INTO main.log WITH src AS (SELECT 'cte' AS "name") (SELECT "name" FROM src) UNION ALL (SELECT "name" FROM main.src);
+CREATE TRIGGER trg_catalog AFTER INSERT ON t_catalog FOR EACH STATEMENT INSERT INTO main.log SELECT "name" FROM main.src;
+CREATE TRIGGER trg_function AFTER INSERT ON t_function FOR EACH STATEMENT INSERT INTO main.log (SELECT main.f()) UNION ALL (SELECT "name" FROM main.tf())UNION ALL (SELECT CAST('type' AS main.ty));
+CREATE TRIGGER trg_schema AFTER INSERT ON t_schema FOR EACH STATEMENT INSERT INTO main.log SELECT "name" FROM main.src;
+CREATE TRIGGER trg_transition AFTER INSERT ON t_transition REFERENCING NEW TABLE AS src FOR EACH STATEMENT INSERT INTO main.log (SELECT 'transition' FROM src) UNION ALL (SELECT "name" FROM main.src);
+CREATE TRIGGER trg_unqualified AFTER INSERT ON t_unqualified FOR EACH STATEMENT INSERT INTO main.log SELECT "name" FROM main.src;
+
+# temporary entries and the entries of another default database have the same names
+statement ok
+CREATE TEMP TABLE log(name VARCHAR);
+
+statement ok
+CREATE TEMP TABLE src AS SELECT 'temp' AS name;
+
+statement ok
+CREATE TEMP MACRO f() AS 'temp';
+
+statement ok
+CREATE TEMP MACRO tf() AS TABLE SELECT 'temp' AS name;
+
+statement ok
+CREATE TEMPORARY TYPE ty AS ENUM ('temp');
+
+statement ok
+USE memory;
+
+statement ok
+CREATE TABLE memory.log(name VARCHAR);
+
+statement ok
+CREATE TABLE memory.src AS SELECT 'memory' AS name;
+
+# and so has a CTE of the statement that fires the trigger
+foreach name unqualified schema catalog
+
+statement ok
+WITH src AS (SELECT 1 AS i) INSERT INTO db1.t_{name} SELECT i FROM src;
+
+query I
+SELECT name FROM db1.main.log;
+----
+table
+
+statement ok
+DELETE FROM db1.main.log;
+
+endloop
+
+statement ok
+INSERT INTO db1.t_function VALUES (1);
+
+query I
+SELECT name FROM db1.main.log ORDER BY name;
+----
+macro
+table macro
+type
+
+statement ok
+DELETE FROM db1.main.log;
+
+statement ok
+INSERT INTO db1.t_body_cte VALUES (1);
+
+query I
+SELECT name FROM db1.main.log ORDER BY name;
+----
+cte
+table
+
+statement ok
+DELETE FROM db1.main.log;
+
+statement ok
+INSERT INTO db1.t_transition VALUES (1);
+
+query I
+SELECT name FROM db1.main.log ORDER BY name;
+----
+table
+transition
+
+query II
+SELECT (SELECT count(*) FROM temp.log), (SELECT count(*) FROM memory.log);
+----
+0	0

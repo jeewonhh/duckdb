@@ -819,8 +819,15 @@ private:
 
 	bool DebugAggregateStateExportVerify(BoundSelectNode &statement, unique_ptr<LogicalOperator> &root);
 
-	//! Gives the references of a stored query to entries of its own catalog the name of that catalog back
-	static void RestoreCatalogName(ClientContext &context, Catalog &catalog, QueryNode &node);
+	//! Gives the references of a query that name a catalog and no schema the schema they resolve to.
+	//! With local_tables the query only refers to this catalog: its unqualified references get a schema as well,
+	//! apart from those to these tables and to its CTEs
+	void QualifyCatalogName(Catalog &catalog, const vector<Identifier> &schema_path, QueryNode &node,
+	                        optional_ptr<const identifier_set_t> local_tables = nullptr);
+	//! Gives the references of a stored query to entries of its own catalog the name of that catalog back.
+	//! A query that only refers to this catalog also gets it back where the name could be one of another database
+	static void RestoreCatalogName(ClientContext &context, Catalog &catalog, QueryNode &node,
+	                               bool only_this_catalog = false);
 	//! Visits the names of the tables and table functions that a query refers to
 	static void EnumerateTableNames(QueryNode &node, const entry_name_callback_t &callback);
 	static void EnumerateTableNames(ParsedExpression &expr, const entry_name_callback_t &callback);

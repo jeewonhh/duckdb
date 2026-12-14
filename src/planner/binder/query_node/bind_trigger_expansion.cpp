@@ -455,6 +455,7 @@ BoundStatement Binder::ExpandTriggers(QueryNode &node, TableCatalogEntry &table,
 	// Every other CTE of the chain is a trigger body
 	for (auto &cte : outer->cte_map.map) {
 		if (cte.first != base_cte_name) {
+			RestoreCatalogName(context, table.ParentCatalog(), *cte.second->query_node, true);
 			global_binder_state->trigger_body_tables.emplace(*cte.second->query_node, table);
 		}
 	}
@@ -686,6 +687,7 @@ BoundStatement Binder::ExpandRowTriggers(QueryNode &node, vector<unique_ptr<Pars
 		auto child_binder = Binder::CreateBinder(context, this);
 		child_binder->SetTriggerBodySearchPath(table);
 		auto body_copy = trigger.trigger_action->Copy();
+		RestoreCatalogName(context, Catalog::GetCatalog(context, table.ParentCatalog().GetName()), *body_copy, true);
 		auto bound_body = child_binder->Bind(*body_copy);
 
 		CorrelatedColumns corr_cols = std::move(child_binder->correlated_columns);

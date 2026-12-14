@@ -34,6 +34,7 @@
 #include "duckdb/parser/statement/create_statement.hpp"
 #include "duckdb/parser/common_table_expression_info.hpp"
 #include "duckdb/parser/expression/star_expression.hpp"
+#include "duckdb/parser/query_node/insert_query_node.hpp"
 #include "duckdb/parser/query_node/select_node.hpp"
 #include "duckdb/parser/tableref/basetableref.hpp"
 #include "duckdb/parser/tableref/table_function_ref.hpp"
@@ -416,9 +417,15 @@ void Binder::EnumerateTableNames(ParsedExpression &expr, const entry_name_callba
 }
 
 void Binder::EnumerateTableNames(QueryNode &node, const entry_name_callback_t &callback) {
-	ParsedExpressionIterator::EnumerateQueryNodeChildren(
+	ParsedExpressionIterator::EnumerateAllQueryNodeChildren(
 	    node, [&](unique_ptr<ParsedExpression> &child) { EnumerateTableNames(*child, callback); },
-	    [&](TableRef &ref) { EnumerateTableName(ref, callback); });
+	    [&](TableRef &ref) { EnumerateTableName(ref, callback); },
+	    [&](QueryNode &child) {
+		    // the target of an INSERT is a name of the node, not a table reference
+		    if (child.type == QueryNodeType::INSERT_QUERY_NODE) {
+			    callback(CatalogType::TABLE_ENTRY, child.Cast<InsertQueryNode>().qualified_name, QueryErrorContext());
+		    }
+	    });
 }
 
 void Binder::EnumerateFunctionNames(ParsedExpression &expr, const entry_name_callback_t &callback) {
@@ -460,12 +467,14 @@ void Binder::EnumerateFunctionNames(QueryNode &node, const entry_name_callback_t
 
 //! Gives a reference to a catalog that names no schema ("db1.t") the schema it resolves to
 static void QualifyCatalogEntryName(CatalogEntryRetriever &retriever, CatalogType type, QualifiedName &name,
-                                    const Identifier &catalog_name, QueryErrorContext error_context) {
+                                    const Identifier &catalog_name, bool only_this_catalog,
+                                    QueryErrorContext error_context) {
 	// "db1.t" parses as schema.name
 	bool names_catalog_only = name.Catalog().empty() ? name.Schema() == catalog_name
 	                                                 : name.Catalog() == catalog_name && name.Schema().empty();
 	Identifier catalog;
-	if (names_catalog_only) {
+	if (names_catalog_only || (only_this_catalog && name.Path().size() == 1)) {
+		// a name without a qualifier is an entry of the catalog as well, if it is not a built-in one
 		catalog = catalog_name;
 	} else if (name.Path().size() == 2 && type != CatalogType::SCALAR_FUNCTION_ENTRY &&
 	           type != CatalogType::AGGREGATE_FUNCTION_ENTRY) {
@@ -488,36 +497,99 @@ static void QualifyCatalogEntryName(CatalogEntryRetriever &retriever, CatalogTyp
 
 //! Gives a reference that names only a schema ("main.t") the catalog back when the entry is one of that catalog
 static void RestoreCatalogEntryName(CatalogEntryRetriever &retriever, CatalogType type, QualifiedName &name,
-                                    const Identifier &catalog_name, QueryErrorContext error_context) {
-	if (name.Path().size() != 2) {
+                                    const Identifier &catalog_name, bool only_this_catalog,
+                                    QueryErrorContext error_context) {
+	auto &path = name.Path();
+	if (path.size() < 2) {
 		return;
 	}
-	auto &context = retriever.GetContext();
-	auto &schema = name.Schema();
-	if (schema != catalog_name && DatabaseManager::Get(context).GetDatabase(context, schema)) {
-		// the qualifier also names another database
-		return;
+	if (!only_this_catalog) {
+		// "s1.s2.t" can also be a table of a database "s1"
+		if (path.size() != 2) {
+			return;
+		}
+		auto &context = retriever.GetContext();
+		auto &schema = name.Schema();
+		if (schema != catalog_name && DatabaseManager::Get(context).GetDatabase(context, schema)) {
+			// the qualifier also names another database
+			return;
+		}
 	}
-	QualifiedName catalog_entry_name(catalog_name, schema, name.Name());
+	vector<Identifier> schema_path(path.begin(), path.end() - 1);
+	auto catalog_entry_name = QualifiedName::FromCatalogSchema(catalog_name, std::move(schema_path), name.Name());
 	EntryLookupInfo lookup(type, catalog_entry_name, error_context);
 	auto entry = retriever.GetEntry(lookup, OnEntryNotFound::RETURN_NULL);
 	if (entry && !entry->internal) {
 		name = std::move(catalog_entry_name);
+		return;
+	}
+	if (only_this_catalog && path.size() == 2 && name.Schema() == catalog_name) {
+		// a query that was stored with the name of its catalog ("db1.t") keeps the schema that name resolves to
+		EntryLookupInfo catalog_lookup(type, QualifiedName(catalog_name, Identifier(), name.Name()), error_context);
+		entry = retriever.GetEntry(catalog_lookup, OnEntryNotFound::RETURN_NULL);
+		if (entry && !entry->internal) {
+			name = entry->ParentSchema().GetQualifiedName(name.Name());
+		}
 	}
 }
 
-void Binder::RestoreCatalogName(ClientContext &context, Catalog &catalog, QueryNode &node) {
+void Binder::RestoreCatalogName(ClientContext &context, Catalog &catalog, QueryNode &node, bool only_this_catalog) {
 	if (catalog.IsSystemCatalog() || catalog.IsTemporaryCatalog()) {
 		return;
 	}
 	CatalogEntryRetriever retriever(context);
 	auto &catalog_name = catalog.GetName();
 	entry_name_callback_t restore = [&](CatalogType type, QualifiedName &name, QueryErrorContext error_context) {
-		RestoreCatalogEntryName(retriever, type, name, catalog_name, error_context);
+		RestoreCatalogEntryName(retriever, type, name, catalog_name, only_this_catalog, error_context);
 	};
 	EnumerateTableNames(node, restore);
 	// a table function is visited as an expression as well, by now its name has a catalog
 	EnumerateFunctionNames(node, restore);
+}
+
+static void EnumerateCTENames(QueryNode &node, identifier_set_t &names);
+
+static void EnumerateCTENames(ParsedExpression &expr, identifier_set_t &names) {
+	if (expr.GetExpressionClass() == ExpressionClass::SUBQUERY) {
+		EnumerateCTENames(*expr.Cast<SubqueryExpression>().SubqueryMutable()->node, names);
+	}
+	ParsedExpressionIterator::EnumerateChildren(expr,
+	                                            [&](ParsedExpression &child) { EnumerateCTENames(child, names); });
+}
+
+static void EnumerateCTENames(QueryNode &node, identifier_set_t &names) {
+	ParsedExpressionIterator::EnumerateAllQueryNodeChildren(
+	    node, [&](unique_ptr<ParsedExpression> &child) { EnumerateCTENames(*child, names); }, [](TableRef &) {},
+	    [&](QueryNode &child) {
+		    for (auto &cte : child.cte_map.map) {
+			    names.insert(cte.first);
+		    }
+	    });
+}
+
+void Binder::QualifyCatalogName(Catalog &catalog, const vector<Identifier> &schema_path, QueryNode &node,
+                                optional_ptr<const identifier_set_t> local_tables) {
+	CatalogEntryRetriever retriever(context);
+	retriever.SetSearchPath(GetSearchPath(catalog, schema_path, true));
+	auto &catalog_name = catalog.GetName();
+	// a name without a qualifier can also be a CTE, unless it is the target of the INSERT
+	identifier_set_t local_names;
+	if (local_tables) {
+		local_names = *local_tables;
+		EnumerateCTENames(node, local_names);
+	}
+	optional_ptr<QualifiedName> insert_target;
+	if (node.type == QueryNodeType::INSERT_QUERY_NODE) {
+		insert_target = node.Cast<InsertQueryNode>().qualified_name;
+	}
+	entry_name_callback_t qualify = [&](CatalogType type, QualifiedName &name, QueryErrorContext error_context) {
+		bool is_local = type == CatalogType::TABLE_ENTRY && name.Path().size() == 1 && &name != insert_target.get() &&
+		                local_names.find(name.Name()) != local_names.end();
+		QualifyCatalogEntryName(retriever, type, name, catalog_name, local_tables && !is_local, error_context);
+	};
+	EnumerateTableNames(node, qualify);
+	// a table function is visited as an expression as well, by now its name has a schema
+	EnumerateFunctionNames(node, qualify);
 }
 
 void Binder::BindCreateViewInfo(Catalog &catalog, CreateViewInfo &base) {
@@ -527,15 +599,7 @@ void Binder::BindCreateViewInfo(Catalog &catalog, CreateViewInfo &base) {
 	auto &view_catalog = base.GetQualifiedName().Catalog();
 	if (base.query && !view_catalog.empty() && !catalog.IsTemporaryCatalog()) {
 		if (base.binding_mode != CreateViewBindingMode::SKIP_BINDING) {
-			CatalogEntryRetriever retriever(context);
-			retriever.SetSearchPath(GetSearchPath(catalog, base.GetQualifiedName().SchemaPath(), true));
-			entry_name_callback_t qualify = [&](CatalogType type, QualifiedName &name,
-			                                    QueryErrorContext error_context) {
-				QualifyCatalogEntryName(retriever, type, name, view_catalog, error_context);
-			};
-			EnumerateTableNames(*base.query->node, qualify);
-			// a table function is visited as an expression as well, by now its name has a schema
-			EnumerateFunctionNames(*base.query->node, qualify);
+			QualifyCatalogName(catalog, base.GetQualifiedName().SchemaPath(), *base.query->node);
 		}
 		CatalogNameStripper::Strip(*base.query, view_catalog);
 	}
@@ -1008,9 +1072,14 @@ SchemaCatalogEntry &Binder::BindCreateTriggerInfo(CreateTriggerInfo &create_trig
 		    "Mixing FOR EACH STATEMENT and FOR EACH ROW triggers on the same table is not yet supported");
 	}
 
-	// references to the table's own catalog are resolved through the body's search path anyway - drop the qualifier
-	// so the trigger keeps working when the database is attached under a different alias
+	// the body is stored without the name of the catalog, so that the trigger keeps working when the database is
+	// attached under a different alias, which the temp catalog never is
 	if (!create_trigger_info.temporary) {
+		// a body only refers to the catalog of its table, apart from its transition tables and CTEs
+		identifier_set_t transition_tables {create_trigger_info.referencing_new_table,
+		                                    create_trigger_info.referencing_old_table};
+		QualifyCatalogName(catalog, table.ParentSchema().GetSchemaPath(), *create_trigger_info.trigger_action,
+		                   transition_tables);
 		CatalogNameStripper::Strip(*create_trigger_info.trigger_action, catalog.GetName());
 	}
 
@@ -1041,6 +1110,7 @@ SchemaCatalogEntry &Binder::BindCreateTriggerInfo(CreateTriggerInfo &create_trig
 		create_trigger_info.dependencies.AddDependency(entry, flags);
 	});
 	auto body_copy = create_trigger_info.trigger_action->Copy();
+	RestoreCatalogName(context, catalog, *body_copy, true);
 
 	for (const auto &alias : {create_trigger_info.referencing_new_table, create_trigger_info.referencing_old_table}) {
 		if (!alias.empty() && body_copy->cte_map.map.find(alias) == body_copy->cte_map.map.end()) {

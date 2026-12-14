@@ -83,20 +83,20 @@ CREATE TRIGGER trg_other AFTER INSERT ON db1.t_unqualified INSERT INTO only_here
 ----
 <REGEX>:.*cannot reference.*different catalog.*
 
-# the catalog is dropped from the stored base table and body
+# the stored base table and body name the schema of every reference, and not the catalog
 query I
 SELECT sql FROM duckdb_triggers() WHERE database_name = 'db1' ORDER BY trigger_name;
 ----
-CREATE TRIGGER trg_before BEFORE INSERT ON t_before FOR EACH STATEMENT INSERT INTO log (VALUES ('before'));
-CREATE TRIGGER trg_delete AFTER INSERT ON t_delete FOR EACH STATEMENT DELETE FROM log WHERE (log."name" = 'seed');
-CREATE TRIGGER trg_row AFTER INSERT ON t_row FOR EACH ROW INSERT INTO log SELECT 'row' WHERE ("NEW".i > 0);
-CREATE TRIGGER trg_row_qualified AFTER INSERT ON t_row_qualified FOR EACH ROW INSERT INTO log SELECT 'row_qualified' WHERE ("NEW".i > 0);
-CREATE TRIGGER trg_schema AFTER INSERT ON s1.t_schema FOR EACH STATEMENT INSERT INTO log (VALUES ('schema'));
-CREATE TRIGGER trg_subquery AFTER INSERT ON t_subquery FOR EACH STATEMENT INSERT INTO log SELECT 'subquery' FROM src WHERE (src.i = (SELECT max(i) FROM src));
+CREATE TRIGGER trg_before BEFORE INSERT ON t_before FOR EACH STATEMENT INSERT INTO main.log (VALUES ('before'));
+CREATE TRIGGER trg_delete AFTER INSERT ON t_delete FOR EACH STATEMENT DELETE FROM main.log WHERE (log."name" = 'seed');
+CREATE TRIGGER trg_row AFTER INSERT ON t_row FOR EACH ROW INSERT INTO main.log SELECT 'row' WHERE ("NEW".i > 0);
+CREATE TRIGGER trg_row_qualified AFTER INSERT ON t_row_qualified FOR EACH ROW INSERT INTO main.log SELECT 'row_qualified' WHERE ("NEW".i > 0);
+CREATE TRIGGER trg_schema AFTER INSERT ON s1.t_schema FOR EACH STATEMENT INSERT INTO s1.log (VALUES ('schema'));
+CREATE TRIGGER trg_subquery AFTER INSERT ON t_subquery FOR EACH STATEMENT INSERT INTO main.log SELECT 'subquery' FROM main.src WHERE (src.i = (SELECT max(i) FROM main.src));
 CREATE TRIGGER trg_three_part AFTER INSERT ON t_three_part FOR EACH STATEMENT INSERT INTO main.log (VALUES ('three_part'));
-CREATE TRIGGER trg_two_part AFTER INSERT ON t_two_part FOR EACH STATEMENT INSERT INTO log (VALUES ('two_part'));
-CREATE TRIGGER trg_unqualified AFTER INSERT ON t_unqualified FOR EACH STATEMENT INSERT INTO log (VALUES ('unqualified'));
-CREATE TRIGGER trg_update AFTER INSERT ON t_update FOR EACH STATEMENT UPDATE log SET "name" = 'update' WHERE (log."name" = 'seed');
+CREATE TRIGGER trg_two_part AFTER INSERT ON t_two_part FOR EACH STATEMENT INSERT INTO main.log (VALUES ('two_part'));
+CREATE TRIGGER trg_unqualified AFTER INSERT ON t_unqualified FOR EACH STATEMENT INSERT INTO main.log (VALUES ('unqualified'));
+CREATE TRIGGER trg_update AFTER INSERT ON t_update FOR EACH STATEMENT UPDATE main.log SET "name" = 'update' WHERE (log."name" = 'seed');
 
 statement ok
 DETACH db1;
