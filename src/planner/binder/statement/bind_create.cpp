@@ -1011,7 +1011,7 @@ SchemaCatalogEntry &Binder::BindCreateTriggerInfo(CreateTriggerInfo &create_trig
 	// references to the table's own catalog are resolved through the body's search path anyway - drop the qualifier
 	// so the trigger keeps working when the database is attached under a different alias
 	if (!create_trigger_info.temporary) {
-		RemotePushdownOptimizer::StripCatalogName(*create_trigger_info.trigger_action, catalog.GetName());
+		CatalogNameStripper::Strip(*create_trigger_info.trigger_action, catalog.GetName());
 	}
 
 	// Validate the trigger body using an isolated binder (own GlobalBinderState).
